@@ -96,6 +96,7 @@ jobs:
             - name: Publish / Pack
               working-directory: ${{ env.FIXTURE }}
               run: |
+                  mkdir -p "${RUNNER_TEMP}/pack"
                   npm pack --pack-destination "${RUNNER_TEMP}/pack"
                   mv "${RUNNER_TEMP}"/pack/*.tgz package.tgz
 
@@ -210,6 +211,10 @@ jobs:
         env:
             FIXTURE: test/e2e/fixtures/node
         steps:
+            # Local actions need a checkout before release-checkout replaces it.
+            - name: Setup / Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
             - name: Setup / Checkout built commit
               uses: ./.github/actions/release-checkout
               with:
