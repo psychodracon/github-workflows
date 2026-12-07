@@ -27,6 +27,8 @@ End-to-end tests run only in CI: the `ci.yaml` jobs drive the actions against `t
 
 - The commit subject decides the release: a `type!:` subject or a `BREAKING CHANGE:` footer releases
   the next major, anything else a patch that moves the current major tag.
+- A push that changes only `test/e2e/fixtures/` runs no CI and releases nothing; its pull request still runs
+  the e2e jobs.
 
 ## Boundaries
 

@@ -9,10 +9,12 @@ on:
     push:
         branches:
             - main
+        # Fixture-only changes (automerged Renovate updates) are tested in their pull request but release nothing.
         paths-ignore:
             - "**.md"
             - renovate.json
             - LICENSE
+            - test/e2e/fixtures/**
     workflow_dispatch:
         inputs:
             version_bump:
