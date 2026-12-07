@@ -22,6 +22,10 @@ End-to-end tests run only in CI: the `ci.yaml` jobs drive the actions against `t
 - Internal references are `psychodracon/github-workflows/...@v<major>`. The release rewrites them, so
   leave them on the current major.
 - A new or changed action input is mirrored in the matching e2e job in `ci.yaml`.
+- A reusable workflow's `release` job holds the write token, so it installs nothing and runs no project
+  scripts. The `build` job ran dependency code, so `release` takes from it only the commit (checked by
+  `release-checkout`) and the stashed artifact as build output; its `if`, version and tags are worked
+  out again in `release`.
 
 ## Git and releases
 

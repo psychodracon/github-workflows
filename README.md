@@ -53,7 +53,8 @@ jobs:
 ```
 
 The calling job must grant `contents: write` and `packages: write`: new repositories get a read-only
-token by default, and a called workflow cannot raise it.
+token by default, and a called workflow cannot raise it. Only the workflow's release job uses them (see
+[Release flow](#release-flow)).
 
 Pull requests only build and test. A push or manual run on the default branch also releases: a push
 bumps the patch version, a manual run picks the bump from the `version_bump` choice. The caller has to
@@ -62,8 +63,9 @@ covers pushes, where `inputs` is empty.
 
 The `pull_request` filter leaves out `.github/**` so a PR that changes the workflow runs it, and the
 `push` filter leaves out `.nvmrc`, which only sets CI's Node.js version. A new
-commit on a pull request cancels that PR's running build. A running build on the default branch is
-never cancelled, so a release is never stopped halfway; a newer run replaces one still waiting.
+commit on a pull request cancels that PR's running build. A run on the default branch is never
+cancelled, so a release is never stopped halfway, and runs of one branch never overlap; a newer run
+replaces one still waiting.
 
 Release a minor or major version by hand with **Actions → CI → Run workflow**, or:
 
@@ -90,12 +92,21 @@ Images are tagged `X.Y.Z` and `latest`.
 
 ### Release flow
 
+Every workflow has two jobs. `build` runs on every event with a read-only token; it is the only job
+that installs dependencies or runs the repository's scripts. `release` runs after it, only for a push
+or manual run on the default branch, and holds the write token. A malicious dependency therefore
+cannot push commits or tags with the token, but it can still change the image or package that
+`build` produces and `release` publishes.
+
 1. Build and test.
 2. Work out the version: a version in a file that has no tag yet is released as it is, otherwise it is
    bumped.
-3. Build the image (or package).
-4. Commit the bumped files, tag `vX.Y.Z` and push both.
-5. Only then push the image or publish the package, so nothing is released that has no tag.
+3. Build the image (or pack the npm package) and, when publishing, stash it as a one-day artifact.
+4. In the release job, check out the built commit (it has to be on the branch), work out the version
+   again, commit the bumped files, tag `vX.Y.Z` and push both.
+5. Only then push the stashed image as `X.Y.Z` and `latest`, or publish the stashed package if its name
+   and version match `package.json`, so nothing is released that has no tag. `node-action` stops at
+   step 4.
 
 If the branch moved during the run, step 4 rebases onto commits that only touch the caller's
 `on.push` `paths-ignore`. Otherwise the newer run releases everything and this one pushes nothing
@@ -114,6 +125,7 @@ process also use directly:
 | `setup-node` | Installs Node.js from `.nvmrc`, caches npm downloads keyed on `package-lock.json` (which must exist) and points the `@psychodracon` scope at GitHub Packages |
 | `node-ci`, `dotnet-ci` | Restore, build, lint and test |
 | `docker-build`, `docker-push` | Build the image, then push it after the release is tagged |
+| `release-stash`, `release-checkout`, `release-unstash` | Hand files and the image from the build job to a release job, which checks out the built commit and takes only the named files and the image tagged with its own version |
 | `notify` | Sends a Pushover message with the run's result; does nothing without a Pushover token |
 
 ## Development
@@ -129,7 +141,8 @@ node --test "test/actions/*.test.mjs"
 CI also runs the local actions end to end, the way `node-service`, `dotnet-service` and
 `docker-image` use them, against the small projects in `test/e2e/fixtures` (`node`, `dotnet`,
 `docker`): version, build, test and a Docker image that `test/e2e/check.sh` runs. The .NET job also
-runs on Windows, without the image. Nothing is tagged or pushed.
+runs on Windows, without the image. `e2e-release` then takes the stashed node package and images
+back the way a release job does. Nothing is tagged or pushed.
 
 Changes reach the other repositories only when this repository's CI has released them and moved the
 major tag those repositories use.

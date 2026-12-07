@@ -1,0 +1,56 @@
+name: Release unstash
+description: 'For a release job: takes what release-stash handed over. Copies only the named files into the repository; with a version, loads the image and outputs the two tags to push, ghcr.io/<owner>/<repo>:<version> and :latest. Every other name in the artifact is ignored.'
+
+inputs:
+  files:
+    description: Space-separated files or directories to copy into the repository, as given to release-stash
+    required: false
+    default: ''
+  version:
+    description: Release version, worked out again in the release job; with it the image is loaded
+    required: false
+    default: ''
+  name:
+    description: Artifact name, as given to release-stash
+    required: false
+    default: release
+
+outputs:
+  tags:
+    description: Newline-separated tags to push (with a version)
+    value: ${{ steps.unstash.outputs.tags }}
+
+runs:
+  using: composite
+  steps:
+    - name: Release / Download outputs
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/unstash-${{ inputs.name }}
+
+    # The artifact comes from a job that ran dependency code: take only named files and this version's tags.
+    - name: Release / Apply outputs
+      id: unstash
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        VERSION: ${{ inputs.version }}
+        NAME: ${{ inputs.name }}
+      run: |
+        dir="${RUNNER_TEMP}/unstash-${NAME}"
+        read -ra files <<< "$FILES"
+        for file in "${files[@]}"; do
+          mkdir -p "$(dirname -- "$file")"
+          cp -R -- "${dir}/files/${file}" "$(dirname -- "$file")/"
+        done
+        if ((${#files[@]} > 0)) && [[ -n "$(find "${files[@]}" -type l)" ]]; then
+          echo "::error::The build outputs contain symlinks"
+          exit 1
+        fi
+        if [[ -n "$VERSION" ]]; then
+          docker load -i "${dir}/image.tar"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag "${image}:${VERSION}" "${image}:latest"
+          printf 'tags<<EOF\n%s\n%s\nEOF\n' "${image}:${VERSION}" "${image}:latest" >> "$GITHUB_OUTPUT"
+        fi

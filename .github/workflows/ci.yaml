@@ -57,10 +57,13 @@ jobs:
         permissions:
             contents: read
             packages: read
+        outputs:
+            commit: ${{ steps.checkout.outputs.commit }}
         env:
             FIXTURE: test/e2e/fixtures/node
         steps:
             - name: Setup / Checkout repository
+              id: checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
             - name: Setup / Node
@@ -89,6 +92,19 @@ jobs:
                   context: ${{ env.FIXTURE }}
                   version: ${{ steps.version.outputs.version }}
                   npmrc: ${{ steps.node.outputs.npmrc }}
+
+            - name: Publish / Pack
+              working-directory: ${{ env.FIXTURE }}
+              run: |
+                  npm pack --pack-destination "${RUNNER_TEMP}/pack"
+                  mv "${RUNNER_TEMP}"/pack/*.tgz package.tgz
+
+            - name: Release / Stash
+              uses: ./.github/actions/release-stash
+              with:
+                  name: e2e-node
+                  files: ${{ env.FIXTURE }}/package.tgz
+                  tags: ${{ steps.image.outputs.tags }}
 
             - name: Test / Check
               env:
@@ -171,6 +187,12 @@ jobs:
                   context: ${{ env.FIXTURE }}
                   version: ${{ steps.version.outputs.version }}
 
+            - name: Release / Stash
+              uses: ./.github/actions/release-stash
+              with:
+                  name: e2e-docker
+                  tags: ${{ steps.image.outputs.tags }}
+
             - name: Test / Check
               env:
                   VERSION: ${{ steps.version.outputs.version }}
@@ -178,9 +200,78 @@ jobs:
                   TAGS: ${{ steps.image.outputs.tags }}
               run: test/e2e/check.sh
 
+    e2e-release:
+        name: E2E / Release
+        needs: [e2e-node, e2e-docker]
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        env:
+            FIXTURE: test/e2e/fixtures/node
+        steps:
+            - name: Setup / Checkout built commit
+              uses: ./.github/actions/release-checkout
+              with:
+                  commit: ${{ needs.e2e-node.outputs.commit }}
+
+            - name: Setup / Version (node)
+              id: node-version
+              uses: ./.github/actions/version
+              with:
+                  type: npm
+                  paths: ${{ env.FIXTURE }}
+                  tag_prefix: fixture-v
+
+            - name: Release / Unstash (node)
+              id: node
+              uses: ./.github/actions/release-unstash
+              with:
+                  name: e2e-node
+                  files: ${{ env.FIXTURE }}/package.tgz
+                  version: ${{ steps.node-version.outputs.version }}
+
+            - name: Test / Check package
+              working-directory: ${{ env.FIXTURE }}
+              run: |
+                  expected="$(jq -c '{name, version}' package.json)"
+                  actual="$(tar -xOzf package.tgz package/package.json | jq -c '{name, version}')"
+                  if [[ "$actual" != "$expected" ]]; then
+                    echo "::error::package.tgz is ${actual}, expected ${expected}"
+                    exit 1
+                  fi
+
+            - name: Test / Check (node)
+              env:
+                  VERSION: ${{ steps.node-version.outputs.version }}
+                  FILES: ${{ steps.node-version.outputs.files }}
+                  TAGS: ${{ steps.node.outputs.tags }}
+              run: test/e2e/check.sh
+
+            - name: Setup / Version (docker)
+              id: docker-version
+              uses: ./.github/actions/version
+              with:
+                  type: tags
+                  tag_prefix: fixture-v
+
+            - name: Release / Unstash (docker)
+              id: docker
+              uses: ./.github/actions/release-unstash
+              with:
+                  name: e2e-docker
+                  version: ${{ steps.docker-version.outputs.version }}
+
+            - name: Test / Check (docker)
+              env:
+                  VERSION: ${{ steps.docker-version.outputs.version }}
+                  FILES: ${{ steps.docker-version.outputs.files }}
+                  TAGS: ${{ steps.docker.outputs.tags }}
+              run: test/e2e/check.sh
+
     release:
         name: Release
-        needs: [build, e2e-node, e2e-dotnet, e2e-docker]
+        needs: [build, e2e-node, e2e-dotnet, e2e-docker, e2e-release]
         if: >-
             github.event_name != 'pull_request'
             && github.ref_name == github.event.repository.default_branch

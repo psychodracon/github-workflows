@@ -1,0 +1,28 @@
+name: Release checkout
+description: 'For a release job: checks out the commit the build job built (its checkout step''s commit output), after making sure that commit is on the branch, so the build job cannot point the release at a commit that was never pushed there.'
+
+inputs:
+  commit:
+    description: Full SHA of the commit the build job checked out
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # An explicit ref fetches the branch head, not the commit that triggered the run.
+    - name: Setup / Checkout branch
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ github.ref }}
+        fetch-depth: 0
+
+    - name: Setup / Checkout built commit
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$COMMIT" HEAD; then
+          echo "::error::The built commit '${COMMIT}' is not on ${GITHUB_REF}"
+          exit 1
+        fi
+        git checkout --quiet --detach "$COMMIT"
