@@ -83,7 +83,7 @@ jobs:
                   type: tags
                   bump: ${{ inputs.version_bump }}
 
-            - name: Image / Load
+            - name: Image / Unstash
               id: image
               uses: psychodracon/github-workflows/.github/actions/release-unstash@v1
               with:
