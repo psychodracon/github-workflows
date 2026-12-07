@@ -12,17 +12,20 @@ on:
                 type: boolean
                 default: false
 
+concurrency:
+    group: node-action-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
     build:
         name: Build
         runs-on: ubuntu-latest
         timeout-minutes: 30
         permissions:
-            contents: write
+            contents: read
             packages: read
-        concurrency:
-            group: node-action-${{ github.ref }}
-            cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+        outputs:
+            commit: ${{ steps.checkout.outputs.commit }}
         steps:
             - name: Setup / Publish check
               id: ci
@@ -31,6 +34,7 @@ jobs:
                   disable_publish: ${{ inputs.disable_publish }}
 
             - name: Setup / Checkout repository
+              id: checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   ref: ${{ steps.ci.outputs.ref }}
@@ -49,8 +53,31 @@ jobs:
             - name: Build / Node
               uses: psychodracon/github-workflows/.github/actions/node-ci@v1
 
+    release:
+        name: Release
+        needs: build
+        if: >-
+            !inputs.disable_publish
+            && github.event_name != 'pull_request'
+            && github.ref_name == github.event.repository.default_branch
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: write
+        steps:
+            - name: Setup / Checkout built commit
+              uses: psychodracon/github-workflows/.github/actions/release-checkout@v1
+              with:
+                  commit: ${{ needs.build.outputs.commit }}
+
+            - name: Setup / Version
+              id: version
+              uses: psychodracon/github-workflows/.github/actions/version@v1
+              with:
+                  type: npm
+                  bump: ${{ inputs.version_bump }}
+
             - name: Repo / Commit and tag version
-              if: steps.ci.outputs.publish == 'true'
               uses: psychodracon/github-workflows/.github/actions/git-release@v1
               with:
                   version: ${{ steps.version.outputs.version }}

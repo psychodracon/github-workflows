@@ -1,0 +1,41 @@
+name: Release stash
+description: 'For a build job: hands its release outputs to the release job as a one-day artifact: the given files, and with tags the built image. The release job takes them with release-unstash.'
+
+inputs:
+  files:
+    description: Space-separated files or directories, relative to the repository root
+    required: false
+    default: ''
+  tags:
+    description: Newline-separated image tags (the tags output of docker-build); with them the image is saved too
+    required: false
+    default: ''
+  name:
+    description: Artifact name, unique within the run
+    required: false
+    default: release
+
+runs:
+  using: composite
+  steps:
+    - name: Release / Collect outputs
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        TAGS: ${{ inputs.tags }}
+        NAME: ${{ inputs.name }}
+      run: |
+        dir="${RUNNER_TEMP}/stash-${NAME}"
+        mkdir -p "${dir}/files"
+        read -ra files <<< "$FILES"
+        if ((${#files[@]} > 0)); then cp -R --parents -- "${files[@]}" "${dir}/files/"; fi
+        mapfile -t tags < <(grep -v '^$' <<< "$TAGS" || true)
+        if ((${#tags[@]} > 0)); then docker save -o "${dir}/image.tar" "${tags[@]}"; fi
+
+    - name: Release / Upload outputs
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/stash-${{ inputs.name }}
+        retention-days: 1
+        if-no-files-found: error

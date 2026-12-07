@@ -16,17 +16,19 @@ on:
                 type: boolean
                 default: false
 
+concurrency:
+    group: dotnet-service-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
     build:
         name: Build
         runs-on: ubuntu-latest
         timeout-minutes: 30
         permissions:
-            contents: write
-            packages: write
-        concurrency:
-            group: dotnet-service-${{ github.ref }}
-            cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+            contents: read
+        outputs:
+            commit: ${{ steps.checkout.outputs.commit }}
         steps:
             - name: Setup / Publish check
               id: ci
@@ -35,6 +37,7 @@ jobs:
                   disable_publish: ${{ inputs.disable_publish }}
 
             - name: Setup / Checkout repository
+              id: checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   ref: ${{ steps.ci.outputs.ref }}
@@ -57,17 +60,54 @@ jobs:
               with:
                   version: ${{ steps.version.outputs.version }}
 
+            - name: Image / Stash
+              if: steps.ci.outputs.publish == 'true'
+              uses: psychodracon/github-workflows/.github/actions/release-stash@v1
+              with:
+                  tags: ${{ steps.image.outputs.tags }}
+
+    release:
+        name: Release
+        needs: build
+        if: >-
+            !inputs.disable_publish
+            && github.event_name != 'pull_request'
+            && github.ref_name == github.event.repository.default_branch
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: write
+            packages: write
+        steps:
+            - name: Setup / Checkout built commit
+              uses: psychodracon/github-workflows/.github/actions/release-checkout@v1
+              with:
+                  commit: ${{ needs.build.outputs.commit }}
+
+            - name: Setup / Version
+              id: version
+              uses: psychodracon/github-workflows/.github/actions/version@v1
+              with:
+                  type: msbuild
+                  paths: ${{ inputs.version_file }}
+                  bump: ${{ inputs.version_bump }}
+
+            - name: Image / Load
+              id: image
+              uses: psychodracon/github-workflows/.github/actions/release-unstash@v1
+              with:
+                  version: ${{ steps.version.outputs.version }}
+
             # The image is pushed only once the version is committed and tagged.
             - name: Repo / Commit and tag version
               id: release
-              if: steps.ci.outputs.publish == 'true'
               uses: psychodracon/github-workflows/.github/actions/git-release@v1
               with:
                   version: ${{ steps.version.outputs.version }}
                   files: ${{ steps.version.outputs.files }}
 
             - name: Image / Push
-              if: steps.ci.outputs.publish == 'true' && steps.release.outputs.released == 'true'
+              if: steps.release.outputs.released == 'true'
               uses: psychodracon/github-workflows/.github/actions/docker-push@v1
               with:
                   tags: ${{ steps.image.outputs.tags }}
